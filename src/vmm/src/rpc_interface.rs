@@ -31,7 +31,7 @@ use crate::vmm_config::boot_source::{BootSourceConfig, BootSourceConfigError};
 use crate::vmm_config::drive::{BlockDeviceConfig, BlockDeviceUpdateConfig, DriveError};
 use crate::vmm_config::enclave::{EnclaveConfig, EnclaveConfigError};
 use crate::vmm_config::entropy::{EntropyDeviceConfig, EntropyDeviceError};
-use crate::vmm_config::instance_info::InstanceInfo;
+use crate::vmm_config::instance_info::{InstanceInfo, VmState};
 use crate::vmm_config::machine_config::{MachineConfig, MachineConfigError, MachineConfigUpdate};
 use crate::vmm_config::memory_hotplug::{
     MemoryHotplugConfig, MemoryHotplugConfigError, MemoryHotplugSizeUpdate,
@@ -1035,6 +1035,18 @@ impl RuntimeApiController {
     ) -> Result<VmmData, VmmActionError> {
         let mut vmm = self.vmm.lock().expect("Poisoned lock");
 
+        if new_cfg.backing_path_on_host.is_some()
+            && (new_cfg.path_on_host.is_none()
+                || new_cfg.rate_limiter.is_some()
+                || vmm.instance_info.state != VmState::Paused
+                || vmm.vm.as_kvm().is_none())
+        {
+            return Err(VmmActionError::NotSupported(
+                "backing replacement requires a paused KVM microVM, a new path and no rate limiter"
+                    .into(),
+            ));
+        }
+
         // vhost-user-block updates
         if new_cfg.path_on_host.is_none() && new_cfg.rate_limiter.is_none() {
             vmm.update_vhost_user_block_config(&new_cfg.drive_id)
@@ -1043,7 +1055,7 @@ impl RuntimeApiController {
 
         // virtio-block updates
         if let Some(new_path) = new_cfg.path_on_host {
-            vmm.update_block_device_path(&new_cfg.drive_id, new_path)
+            vmm.update_block_device_path(&new_cfg.drive_id, new_path, new_cfg.backing_path_on_host)
                 .map_err(DriveError::DeviceUpdate)?;
         }
         if new_cfg.rate_limiter.is_some() {

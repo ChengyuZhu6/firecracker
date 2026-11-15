@@ -199,6 +199,7 @@ impl DiskProperties {
         &mut self,
         disk_image_path: String,
         is_disk_read_only: bool,
+        backing_path_on_host: Option<String>,
     ) -> Result<(), VirtioBlockError> {
         let image_format = DiskImageFormat::from(&self.file_engine);
         let mut disk_image = Self::open_file(&disk_image_path, is_disk_read_only, image_format)?;
@@ -209,6 +210,9 @@ impl DiskProperties {
             let same_file = engine
                 .same_file(&disk_image)
                 .map_err(|err| VirtioBlockError::BackingFile(err, disk_image_path.clone()))?;
+            if same_file && backing_path_on_host.is_some() {
+                return Err(VirtioBlockError::Config);
+            }
             // Finish persisting the old image before opening a writable replacement.
             engine
                 .drain(true)
@@ -245,8 +249,13 @@ impl DiskProperties {
                 file_engine_type,
                 image_format,
                 completion_evt,
-                self.backing_path_on_host.as_deref(),
+                backing_path_on_host
+                    .as_deref()
+                    .or(self.backing_path_on_host.as_deref()),
             )?;
+            if backing_path_on_host.is_some() && disk_size >> SECTOR_SHIFT != self.nsectors {
+                return Err(VirtioBlockError::Config);
+            }
             if let (FileEngine::Qcow2(old), FileEngine::Qcow2(new)) =
                 (&mut self.file_engine, &mut file_engine)
                 && let (Some(old_event), Some(new_event)) =
@@ -261,6 +270,9 @@ impl DiskProperties {
 
         self.image_id = image_id;
         self.nsectors = disk_size >> SECTOR_SHIFT;
+        if backing_path_on_host.is_some() {
+            self.backing_path_on_host = backing_path_on_host;
+        }
 
         Ok(())
     }
@@ -813,7 +825,18 @@ impl VirtioBlock {
     }
 
     /// Update the backing file and the config space of the block device.
-    pub fn update_disk_image(&mut self, disk_image_path: String) -> Result<(), VirtioBlockError> {
+    pub fn update_disk_image(
+        &mut self,
+        disk_image_path: String,
+        backing_path_on_host: Option<String>,
+    ) -> Result<(), VirtioBlockError> {
+        if backing_path_on_host.is_some()
+            && (self.config.image_format != DiskImageFormat::Qcow2
+                || self.config.file_engine_type != FileEngineType::Sync
+                || self.config.num_queues.is_some_and(|count| count.get() > 1))
+        {
+            return Err(VirtioBlockError::Config);
+        }
         if self.config.image_format == DiskImageFormat::Qcow2
             && self.config.num_queues.is_some_and(|count| count.get() > 1)
         {
@@ -829,28 +852,42 @@ impl VirtioBlock {
                     .split_last_mut()
                     .expect("block device must have at least one queue");
                 for resource in rest {
-                    resource.disk.update(disk_image_path.clone(), read_only)?;
+                    resource.disk.update(
+                        disk_image_path.clone(),
+                        read_only,
+                        backing_path_on_host.clone(),
+                    )?;
                 }
-                last.disk.update(disk_image_path, read_only)?;
+                last.disk
+                    .update(disk_image_path, read_only, backing_path_on_host.clone())?;
                 last.disk.nsectors
             }
-            BlockRuntimeState::Inline(worker) => {
-                worker.update_disk_image(disk_image_path, read_only)?
-            }
+            BlockRuntimeState::Inline(worker) => worker.update_disk_image(
+                disk_image_path,
+                read_only,
+                backing_path_on_host.clone(),
+            )?,
             BlockRuntimeState::Threaded(active) => {
                 let (last, rest) = active
                     .worker_handles
                     .split_last()
                     .expect("threaded block device must have at least one worker");
                 for handle in rest {
-                    handle.update_disk_image(disk_image_path.clone(), read_only)?;
+                    handle.update_disk_image(
+                        disk_image_path.clone(),
+                        read_only,
+                        backing_path_on_host.clone(),
+                    )?;
                 }
-                last.update_disk_image(disk_image_path, read_only)?
+                last.update_disk_image(disk_image_path, read_only, backing_path_on_host.clone())?
             }
             BlockRuntimeState::Placeholder => unreachable!("not a runtime state"),
         };
         self.config_space.capacity = nsectors.to_le();
         self.config.path_on_host = config_path;
+        if backing_path_on_host.is_some() {
+            self.config.backing_path_on_host = backing_path_on_host;
+        }
 
         // Kick the driver to pick up the changes. (But only if the device is already activated).
         if self.is_activated() {
@@ -1462,7 +1499,7 @@ mod tests {
         assert_eq!(disk.nsectors, 2048);
 
         let (_dir2, descriptor2) = create_test_vmdk("extent", 0);
-        disk.update(descriptor2.to_string_lossy().into_owned(), true)
+        disk.update(descriptor2.to_string_lossy().into_owned(), true, None)
             .unwrap();
         assert_eq!(disk.nsectors, 2048);
     }
@@ -1492,7 +1529,7 @@ mod tests {
                 original_image_id
             );
             assert!(matches!(
-                disk.update(replacement.to_str().unwrap().to_string(), true),
+                disk.update(replacement.to_str().unwrap().to_string(), true, None),
                 Err(VirtioBlockError::FileEngine(block_io::BlockIoError::Vmdk(
                     block_io::VmdkIoError::Open(_)
                 )))
@@ -1588,7 +1625,7 @@ mod tests {
         let replacement = TempFile::new().unwrap();
         replacement.as_file().set_len(0x1000).unwrap();
         block
-            .update_disk_image(replacement.as_path().to_str().unwrap().to_string())
+            .update_disk_image(replacement.as_path().to_str().unwrap().to_string(), None)
             .unwrap();
         assert_eq!(block.config_space.discard_sector_alignment, 8);
 
@@ -1782,7 +1819,7 @@ mod tests {
         assert!(block.resources()[0].disk.file_engine.is_busy());
         assert_eq!(vq.used.idx.get(), 1);
         block
-            .update_disk_image(replacement.as_path().to_str().unwrap().to_string())
+            .update_disk_image(replacement.as_path().to_str().unwrap().to_string(), None)
             .unwrap();
         assert_eq!(vq.used.idx.get(), 2);
         assert_eq!(vq.used.ring[1].get().len, 1025);
@@ -3079,7 +3116,7 @@ mod tests {
             );
 
             block
-                .update_disk_image(String::from(path.to_str().unwrap()))
+                .update_disk_image(String::from(path.to_str().unwrap()), None)
                 .unwrap();
 
             assert_eq!(block.config().path_on_host, path.to_str().unwrap());
@@ -3125,7 +3162,7 @@ mod tests {
             let missing_path = missing_disk.as_path().to_str().unwrap().to_string();
             missing_disk.remove().unwrap();
 
-            assert!(block.update_disk_image(missing_path).is_err());
+            assert!(block.update_disk_image(missing_path, None).is_err());
             assert_eq!(block.config(), original_config);
             assert_eq!(block.config_space.capacity, original_capacity);
             assert!(!interrupt.has_pending_interrupt(VirtioInterruptType::Config));
@@ -3499,7 +3536,7 @@ mod tests {
             let disk = TempFile::new().unwrap();
             disk.as_file().set_len(0x2000).unwrap();
             let disk_path = disk.as_path().to_str().unwrap().to_string();
-            block.update_disk_image(disk_path.clone()).unwrap();
+            block.update_disk_image(disk_path.clone(), None).unwrap();
             assert_eq!(u64::from_le(block.config_space.capacity), 16);
             for resources in block.resources() {
                 assert_eq!(resources.disk.nsectors, 16);
@@ -3519,7 +3556,7 @@ mod tests {
             let disk = TempFile::new().unwrap();
             disk.as_file().set_len(0x3000).unwrap();
             let disk_path = disk.as_path().to_str().unwrap().to_string();
-            block.update_disk_image(disk_path.clone()).unwrap();
+            block.update_disk_image(disk_path.clone(), None).unwrap();
             assert_eq!(block.config().path_on_host, disk_path);
             assert_eq!(u64::from_le(block.config_space.capacity), 24);
             assert!(

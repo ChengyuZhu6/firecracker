@@ -136,6 +136,7 @@ mod tests {
         let expected_config = BlockDeviceUpdateConfig {
             drive_id: "foo".to_string(),
             path_on_host: Some("dummy".to_string()),
+            backing_path_on_host: None,
             rate_limiter: None,
         };
         assert_eq!(

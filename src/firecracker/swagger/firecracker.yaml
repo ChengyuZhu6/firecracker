@@ -1908,6 +1908,14 @@ definitions:
         description:
           Host level path for the guest drive.
           This field is optional for virtio-block config and should be omitted for vhost-user-block configuration.
+      backing_path_on_host:
+        type: string
+        description:
+          Immutable raw backing for a new QCOW2 write layer. Requires path_on_host,
+          a paused KVM microVM, Sync IO and one queue; cannot be combined with rate_limiter.
+          The new write layer must be a different file with the same virtual capacity.
+          The caller must preserve the backing and ensure the replacement represents
+          the same logical disk before resuming. An error retains the previous drive.
       rate_limiter:
         $ref: "#/definitions/RateLimiter"
 

@@ -52,10 +52,14 @@ impl Block {
         }
     }
 
-    pub fn update_disk_image(&mut self, disk_image_path: String) -> Result<(), BlockError> {
+    pub fn update_disk_image(
+        &mut self,
+        disk_image_path: String,
+        backing_path_on_host: Option<String>,
+    ) -> Result<(), BlockError> {
         match self {
             Self::Virtio(b) => b
-                .update_disk_image(disk_image_path)
+                .update_disk_image(disk_image_path, backing_path_on_host)
                 .map_err(BlockError::VirtioBackend),
             Self::VhostUser(_) => Err(BlockError::InvalidBlockBackend),
         }

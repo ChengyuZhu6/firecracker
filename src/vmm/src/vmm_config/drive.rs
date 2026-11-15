@@ -110,6 +110,8 @@ pub struct BlockDeviceUpdateConfig {
     // VirtioBlock sepcific fields
     /// New block file path on the host. Only provided data will be updated.
     pub path_on_host: Option<String>,
+    /// Immutable raw backing for a paused single-queue Sync QCOW2 replacement.
+    pub backing_path_on_host: Option<String>,
     /// New rate limiter config.
     pub rate_limiter: Option<RateLimiterConfig>,
 }

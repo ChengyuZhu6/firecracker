@@ -1,5 +1,16 @@
 # Firecracker Snapshotting
 
+For paused single-queue Sync QCOW2 drives, PATCH `/drives/{id}` may provide both
+`path_on_host` and `backing_path_on_host` to replace the write layer and its immutable
+raw backing. The new layer must be a different file with equal virtual capacity;
+opening or validation errors retain the old drive. This request cannot include a
+rate limiter update. The caller freezes the old disk after state-only snapshot
+drain/flush, constructs and retains a backing with the same logical contents, then
+resumes the same microVM. Neither state-only nor drive replacement resets memory
+dirty tracking. Subsequent state snapshots record the new paths, which must exist
+in the restore worker's namespace. Disk-only restoration cold boots and needs a
+new Full memory baseline. Storage publication and task recovery belong to the caller.
+
 ## Table of Contents
 
 - [What is microVM snapshotting?](#about-microvm-snapshotting)

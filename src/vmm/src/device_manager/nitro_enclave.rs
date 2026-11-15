@@ -208,7 +208,7 @@ mod tests {
         device
             .lock()
             .unwrap()
-            .update_disk_image(new_disk.as_path().to_str().unwrap().to_string())
+            .update_disk_image(new_disk.as_path().to_str().unwrap().to_string(), None)
             .unwrap();
         let updated_config = device.lock().unwrap().config_as_bytes().to_vec();
         assert_ne!(updated_config, old_config);

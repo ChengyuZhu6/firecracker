@@ -327,7 +327,7 @@ mod tests {
         assert_eq!(&bytes[1024..], &[0x5a; 3072]);
         let replacement = create_test_qcow2();
         restored
-            .update_disk_image(replacement.as_path().to_str().unwrap().to_owned())
+            .update_disk_image(replacement.as_path().to_str().unwrap().to_owned(), None)
             .unwrap();
         let FileEngine::Qcow2(engine) = &mut restored.resources_mut()[0].disk.file_engine else {
             panic!("QCOW2 engine expected")

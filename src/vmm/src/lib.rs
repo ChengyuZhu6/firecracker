@@ -606,10 +606,11 @@ impl Vmm {
         &mut self,
         drive_id: &str,
         path_on_host: String,
+        backing_path_on_host: Option<String>,
     ) -> Result<(), VmmError> {
         self.device_manager
             .with_virtio_device(drive_id, |block: &mut Block| {
-                block.update_disk_image(path_on_host)
+                block.update_disk_image(path_on_host, backing_path_on_host)
             })??;
 
         if let Some(enclave_vm) = self.vm.as_enclave() {
