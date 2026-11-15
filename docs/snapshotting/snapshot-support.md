@@ -250,6 +250,14 @@ merged last on top of the base.
 
 #### Creating full snapshots
 
+For disk-only capture, omit `mem_file_path` from a Full request. The paused VM
+drains and syncs its block devices and writes only the small microVM state file.
+It does not dump RAM or reset the memory dirty bitmap, so a subsequent Diff
+still includes pages dirtied before this capture. Stop the VM before copying
+its disk backing files. The state file alone is not a restorable snapshot;
+restoring it requires matching memory. Diff requests require `mem_file_path`
+and are rejected before saving state if it is absent.
+
 For creating a full snapshot, you can use the following API command:
 
 ```bash

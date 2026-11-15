@@ -1956,12 +1956,15 @@ definitions:
   SnapshotCreateParams:
     type: object
     required:
-      - mem_file_path
       - snapshot_path
     properties:
       mem_file_path:
         type: string
-        description: Path to the file that will contain the guest memory.
+        description:
+          Path to the guest memory output. Required for Diff. Omit for Full
+          state-only capture, which drains and syncs block devices and saves
+          microVM state without dumping memory or resetting its dirty bitmap.
+          State alone cannot restore a microVM without matching memory.
       snapshot_path:
         type: string
         description: Path to the file that will contain the microVM state.

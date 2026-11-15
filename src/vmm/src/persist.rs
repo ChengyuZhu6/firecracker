@@ -37,7 +37,9 @@ use crate::utils::u64_to_usize;
 use crate::vmm_config::boot_source::BootSourceConfig;
 use crate::vmm_config::instance_info::InstanceInfo;
 use crate::vmm_config::machine_config::{HugePageConfig, MachineConfigError, MachineConfigUpdate};
-use crate::vmm_config::snapshot::{CreateSnapshotParams, LoadSnapshotParams, MemBackendType};
+use crate::vmm_config::snapshot::{
+    CreateSnapshotParams, LoadSnapshotParams, MemBackendType, SnapshotType,
+};
 use crate::vstate::kvm::KvmState;
 use crate::vstate::memory::{
     self, GuestMemoryState, GuestRegionMmap, GuestRegionType, MemoryError,
@@ -177,6 +179,11 @@ pub fn create_snapshot(
     vm_info: &VmInfo,
     params: &CreateSnapshotParams,
 ) -> Result<(), CreateSnapshotError> {
+    if params.snapshot_type == SnapshotType::Diff && params.mem_file_path.is_none() {
+        return Err(CreateSnapshotError::MicrovmState(
+            MicrovmStateError::NotAllowed("Diff snapshot requires mem_file_path".into()),
+        ));
+    }
     let microvm_state = vmm
         .save_state(vm_info)
         .map_err(CreateSnapshotError::MicrovmState)?;
@@ -187,20 +194,22 @@ pub fn create_snapshot(
         params.sync_snapshot_files,
     )?;
 
-    let kvm_vm = vmm.vm.as_kvm().ok_or_else(|| {
-        CreateSnapshotError::MicrovmState(MicrovmStateError::NotAllowed(
-            "snapshot requires KVM".into(),
-        ))
-    })?;
-    // Devices record which queue pages they wrote, but only report them to the dirty bitmap
-    // when asked, to keep the data path free of contention on the bitmap.
-    vmm.device_manager.commit_dirty();
+    if let Some(mem_file_path) = &params.mem_file_path {
+        let kvm_vm = vmm.vm.as_kvm().ok_or_else(|| {
+            CreateSnapshotError::MicrovmState(MicrovmStateError::NotAllowed(
+                "snapshot requires KVM".into(),
+            ))
+        })?;
+        // Devices record which queue pages they wrote, but only report them to the dirty bitmap
+        // when asked, to keep the data path free of contention on the bitmap.
+        vmm.device_manager.commit_dirty();
 
-    kvm_vm.snapshot_memory_to_file(
-        &params.mem_file_path,
-        params.snapshot_type,
-        params.sync_snapshot_files,
-    )?;
+        kvm_vm.snapshot_memory_to_file(
+            mem_file_path,
+            params.snapshot_type,
+            params.sync_snapshot_files,
+        )?;
+    }
 
     Ok(())
 }
