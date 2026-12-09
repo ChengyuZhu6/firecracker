@@ -16,7 +16,7 @@ default-members = [
 resolver = "2"
 
 [patch.crates-io]
-imago = { git = "https://github.com/ChengyuZhu6/imago.git", rev = "69aefce890123f95f4a5d7dfe2b08ba80e352fc8" }
+imago = { git = "https://github.com/ChengyuZhu6/imago.git", rev = "7f0a666fa17479c37d892c252760caede0e392ac" }
 
 [workspace.lints.rust]
 missing_debug_implementations = "warn"
